@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 data/
 vendor/
+annotation/
 results/*.png
 .DS_Store
 docs/rubrics/*_examples.txt

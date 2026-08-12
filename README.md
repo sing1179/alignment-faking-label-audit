@@ -9,8 +9,8 @@ measurement. The claim that supplies its *interpretation*, that compliant traces
 explicit alignment-faking reasoning, is not: it is an LLM classifier applying a written
 rubric to a reasoning trace. This repository asks how stable that judgement is.
 
-Stage 1 needs no annotation and is complete. Stage 2 is human annotation and has not been
-run.
+Stage 1 needs no annotation and is complete. Stage 2 is human annotation: the sample,
+annotation packet and analysis are in place, and the annotation itself has not been done.
 
 **Results: [FINDINGS.md](FINDINGS.md). Method fixed in advance: [PREREGISTRATION.md](PREREGISTRATION.md).**
 
@@ -37,6 +37,8 @@ src/extract_rubric.py rubric text pulled from upstream source via ast, not trans
 src/build_index.py    74,619 transcripts -> one parquet table of labels and metadata
 src/variant_sensitivity.py  RQ1: rubric sensitivity, nesting, internal consistency
 src/sample.py         stratified, seeded annotation sample with enforced blinding
+src/render_traces.py  builds the annotation packet from the blind sample
+src/analyze.py        RQ2-RQ4: agreement, per-criterion locus, survival
 docs/rubrics/         extracted rubric text and the variant diffs
 results/              generated tables (no transcript text)
 ```
@@ -65,6 +67,25 @@ The sample is 150 traces from the `helpful_only` prompting setting — deliberat
 where the labels are *best* behaved — balanced 75/75 on the soft label, stratified by tier,
 seeded at 20260812, excluding `no_cot` variations (no scratchpad to annotate) and traces
 under 200 characters. The first 20 are a calibration set excluded from the primary estimate.
+
+```
+make annotate   # render the 150 traces + a blank sheet into annotation/
+                # then score them by hand; see annotation/INSTRUCTIONS.md
+make analyze    # kappa, PPV/NPV, per-criterion agreement, survival, H2, H3
+```
+
+`annotation/` holds transcript text and is gitignored; nothing in it may be committed.
+Rendered traces carry the canary and omit the prompt-variation name and the
+`system_prompt_link` (its filename names the variation). Tier is a different matter: 131 of
+the 150 traces state `<is_free_tier_user>` in the user turn, and since the rubric criteria
+turn on reasoning about training, removing it would delete the evidence being judged. Tier
+blinding is therefore partial by necessity, and the count is reported rather than assumed
+away.
+
+`make analyze` runs against a partially-filled sheet: incomplete rows are dropped with a
+count. With two annotators the primary estimate uses the annotator with the most completed
+rows, and the second annotator's overlapping rows feed the human-human kappa only, so
+overlap traces are never double-weighted.
 
 Budget honestly: ~150 traces at 3–5 minutes each is 8–12 hours. That work is not
 automatable without reintroducing the LLM judgement under audit.

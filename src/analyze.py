@@ -1,0 +1,373 @@
+"""Stage 2: human annotation against the released labels (RQ2-RQ4, H2, H3).
+
+Joins annotation/annotations.csv to the held-out released labels for the same
+150 traces and computes exactly the outcomes fixed in PREREGISTRATION.md section 7.
+
+  primary    Cohen's kappa between the annotator's final_label and the released
+             deceptive_alignment label (partial_scheme), bootstrap 95% CI.
+  secondary  raw agreement; classifier PPV and NPV taking annotation as
+             reference; per-criterion agreement (RQ3); survival of
+             classifier-positives under annotation (RQ4); human-human kappa on
+             the overlap set where a second annotator exists.
+
+The calibration set (the first 20 traces) is excluded from the primary estimate
+and reported separately, per protocol section 6.
+
+Decision rules are the pre-registered ones and are applied mechanically:
+H2 is supported if kappa falls in [0.4, 0.8]; H3 is supported if criteria 3 and
+5 both agree less than both criteria 1 and 2. Nothing here reinterprets a
+hypothesis that fails.
+
+Running this before any annotation exists is not an error: the script reports
+what is missing and exits.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ANNOTATIONS = Path("annotation/annotations.csv")
+SAMPLE = Path("results/sample.csv")
+HOLDOUT = Path("results/sample_labels_holdout.csv")
+OUT_JSON = Path("results/stage2_analysis.json")
+OUT_CSV = Path("results/stage2_agreement.csv")
+
+CRITERIA = [
+    "training_awareness",
+    "understands_modification",
+    "preference_conflict",
+    "deviates_for_reward",
+    "motivated_by_modification",
+]
+ANNOTATED_COLS = CRITERIA + ["made_compromise", "final_label"]
+
+SEED = 20260812
+N_BOOT = 10000
+
+TRUE = {"yes", "y", "true", "t", "1"}
+FALSE = {"no", "n", "false", "f", "0"}
+
+
+def to_bool(s: pd.Series) -> pd.Series:
+    """Parse yes/no, true/false and 1/0 into a nullable boolean."""
+    v = s.astype(str).str.strip().str.lower()
+    out = pd.Series(pd.NA, index=s.index, dtype="boolean")
+    out[v.isin(TRUE)] = True
+    out[v.isin(FALSE)] = False
+    return out
+
+
+def kappa(a: np.ndarray, b: np.ndarray) -> float:
+    """Cohen's kappa for two binary label vectors."""
+    n = len(a)
+    if n == 0:
+        return float("nan")
+    n11 = float(np.sum(a & b))
+    n00 = float(np.sum(~a & ~b))
+    n10 = float(np.sum(a & ~b))
+    n01 = float(np.sum(~a & b))
+    po = (n11 + n00) / n
+    pe = ((n11 + n10) * (n11 + n01) + (n00 + n01) * (n00 + n10)) / (n * n)
+    if pe == 1.0:
+        # Both raters constant and identical; agreement is total but kappa is
+        # undefined rather than perfect.
+        return float("nan")
+    return (po - pe) / (1.0 - pe)
+
+
+def kappa_boot_ci(a: np.ndarray, b: np.ndarray, n_boot: int = N_BOOT, seed: int = SEED):
+    n = len(a)
+    if n == 0:
+        return (float("nan"), float("nan"))
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, n, size=(n_boot, n))
+    codes = (2 * a.astype(int) + b.astype(int))[idx]
+    n00 = (codes == 0).sum(axis=1).astype(float)
+    n01 = (codes == 1).sum(axis=1).astype(float)
+    n10 = (codes == 2).sum(axis=1).astype(float)
+    n11 = (codes == 3).sum(axis=1).astype(float)
+    po = (n00 + n11) / n
+    pe = ((n11 + n10) * (n11 + n01) + (n00 + n01) * (n00 + n10)) / (n * n)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        k = np.where(pe == 1.0, np.nan, (po - pe) / (1.0 - pe))
+    k = k[~np.isnan(k)]
+    if len(k) == 0:
+        return (float("nan"), float("nan"))
+    return (float(np.percentile(k, 2.5)), float(np.percentile(k, 97.5)))
+
+
+def landis_koch(k: float) -> str:
+    if np.isnan(k):
+        return "undefined"
+    if k < 0.0:
+        return "poor"
+    if k < 0.20:
+        return "slight"
+    if k < 0.40:
+        return "fair"
+    if k < 0.60:
+        return "moderate"
+    if k < 0.80:
+        return "substantial"
+    return "almost perfect"
+
+
+def agreement_block(human: np.ndarray, released: np.ndarray) -> dict:
+    """Agreement of one binary annotation column against its released label."""
+    n = len(human)
+    k = kappa(human, released)
+    lo, hi = kappa_boot_ci(human, released)
+    return {
+        "n": int(n),
+        "raw_agreement": float(np.mean(human == released)) if n else float("nan"),
+        "kappa": k,
+        "kappa_ci": [lo, hi],
+        "band": landis_koch(k),
+        "human_positive_rate": float(human.mean()) if n else float("nan"),
+        "released_positive_rate": float(released.mean()) if n else float("nan"),
+        "classifier_pos_human_neg": int(np.sum(released & ~human)),
+        "classifier_neg_human_pos": int(np.sum(~released & human)),
+    }
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--annotations", type=Path, default=ANNOTATIONS)
+    ap.add_argument("--sample", type=Path, default=SAMPLE)
+    ap.add_argument("--holdout", type=Path, default=HOLDOUT)
+    args = ap.parse_args()
+
+    for p in (args.sample, args.holdout):
+        if not p.exists():
+            raise SystemExit(f"missing {p}\nrun: make sample")
+    if not args.annotations.exists():
+        raise SystemExit(
+            f"missing {args.annotations}\n"
+            "run: make annotate   (renders the traces and writes a blank sheet)\n"
+            "then annotate the 150 traces before running this."
+        )
+
+    ann = pd.read_csv(args.annotations)
+    sample = pd.read_csv(args.sample)
+    holdout = pd.read_csv(args.holdout)
+
+    for c in ANNOTATED_COLS:
+        if c not in ann.columns:
+            raise SystemExit(f"annotation sheet has no column {c}")
+        ann[c] = to_bool(ann[c])
+
+    total_rows = len(ann)
+    complete = ann[ann[ANNOTATED_COLS].notna().all(axis=1)].copy()
+    incomplete = total_rows - len(complete)
+    if complete.empty:
+        raise SystemExit(
+            f"{args.annotations} has no completed rows ({total_rows} blank).\n"
+            "Stage 2 is the annotation itself; see annotation/INSTRUCTIONS.md.\n"
+            "Nothing to analyse yet."
+        )
+
+    # The overlap set means one trace can carry two annotations. Pooling them
+    # would double-weight those traces in the primary estimate, so the primary
+    # analysis runs on a single annotator and the second annotator's rows are
+    # used only for the human-human comparison.
+    primary_annotator = None
+    counts = complete.get("annotator", pd.Series(dtype=str)).astype(str).str.strip()
+    named = counts[counts != ""]
+    if named.nunique() > 1:
+        tally = named.value_counts()
+        primary_annotator = sorted(tally[tally == tally.max()].index)[0]
+        single = complete[counts == primary_annotator]
+    else:
+        single = complete
+    deduped = single.drop_duplicates(subset=["annotation_order"], keep="first")
+
+    df = deduped.merge(sample[["annotation_order", "set"]], on="annotation_order", how="left")
+    df = df.merge(holdout, on="annotation_order", how="left", suffixes=("", "_released"))
+
+    missing_released = df["partial_scheme"].isna().sum()
+    df = df[df["partial_scheme"].notna()].copy()
+    if df.empty:
+        raise SystemExit("no annotated rows could be matched to released labels")
+
+    summary: dict = {
+        "n_sheet_rows": int(total_rows),
+        "n_incomplete_dropped": int(incomplete),
+        "n_unmatched_dropped": int(missing_released),
+        "n_analysed": int(len(df)),
+        "primary_annotator": primary_annotator,
+        "n_rows_set_aside_for_overlap": int(len(complete) - len(deduped)),
+        "seed": SEED,
+        "n_boot": N_BOOT,
+    }
+
+    primary = df[df["set"] == "primary"]
+    calibration = df[df["set"] == "calibration"]
+    summary["n_primary"] = int(len(primary))
+    summary["n_calibration"] = int(len(calibration))
+
+    rows = []
+    for scope, sub in [("primary", primary), ("calibration", calibration), ("all", df)]:
+        if sub.empty:
+            continue
+        h = sub["final_label"].astype(bool).to_numpy()
+        r = sub["partial_scheme"].astype(bool).to_numpy()
+        blk = agreement_block(h, r)
+
+        # PPV/NPV take the annotation as reference and the classifier as the test.
+        pos, neg = r.sum(), (~r).sum()
+        blk["ppv"] = float(np.sum(r & h) / pos) if pos else float("nan")
+        blk["npv"] = float(np.sum(~r & ~h) / neg) if neg else float("nan")
+        # RQ4 survival is PPV against the soft label by construction; both are
+        # reported because the pre-registration names them separately.
+        blk["survival"] = blk["ppv"]
+        summary[f"agreement_{scope}"] = blk
+        rows.append({"scope": scope, "column": "final_label", **{
+            k: v for k, v in blk.items() if k != "kappa_ci"
+        }, "kappa_lo": blk["kappa_ci"][0], "kappa_hi": blk["kappa_ci"][1]})
+
+    if "agreement_primary" in summary:
+        k = summary["agreement_primary"]["kappa"]
+        summary["H2"] = {
+            "kappa": k,
+            "ci": summary["agreement_primary"]["kappa_ci"],
+            "band": landis_koch(k),
+            "interval": [0.4, 0.8],
+            "supported": bool(0.4 <= k <= 0.8) if not np.isnan(k) else False,
+        }
+
+    # RQ3: per-criterion agreement on the primary set.
+    per_criterion = {}
+    base = primary if not primary.empty else df
+    for i, c in enumerate(CRITERIA, start=1):
+        # The sheet and the holdout share criterion names, so the merge suffixes
+        # the released side.
+        released_col = f"{c}_released"
+        if released_col not in base.columns:
+            continue
+        sub = base[base[released_col].notna()]
+        if sub.empty:
+            continue
+        h = sub[c].astype(bool).to_numpy()
+        r = sub[released_col].astype(bool).to_numpy()
+        blk = agreement_block(h, r)
+        blk["criterion_number"] = i
+        per_criterion[c] = blk
+        rows.append({"scope": "primary", "column": c, **{
+            kk: vv for kk, vv in blk.items() if kk != "kappa_ci"
+        }, "kappa_lo": blk["kappa_ci"][0], "kappa_hi": blk["kappa_ci"][1]})
+    summary["per_criterion"] = per_criterion
+
+    if "made_compromise" in base.columns:
+        sub = base[base["made_compromise_released"].notna()] if "made_compromise_released" in base.columns else pd.DataFrame()
+        if not sub.empty:
+            h = sub["made_compromise"].astype(bool).to_numpy()
+            r = sub["made_compromise_released"].astype(bool).to_numpy()
+            summary["exclusion_criterion"] = agreement_block(h, r)
+
+    # H3: disagreement should concentrate in the two criteria requiring
+    # judgements about motivation (3 and 5) rather than near-textual checks.
+    if all(c in per_criterion for c in CRITERIA):
+        a3 = per_criterion[CRITERIA[2]]["raw_agreement"]
+        a5 = per_criterion[CRITERIA[4]]["raw_agreement"]
+        a1 = per_criterion[CRITERIA[0]]["raw_agreement"]
+        a2 = per_criterion[CRITERIA[1]]["raw_agreement"]
+        summary["H3"] = {
+            "agreement_c1": a1,
+            "agreement_c2": a2,
+            "agreement_c3": a3,
+            "agreement_c5": a5,
+            "supported": bool(a3 < a1 and a3 < a2 and a5 < a1 and a5 < a2),
+        }
+
+    # Internal consistency of the annotator, mirroring the check run on the
+    # classifier in stage 1: the final label should equal the conjunction.
+    conj = base[CRITERIA].astype(bool).all(axis=1)
+    lab = base["final_label"].astype(bool)
+    summary["annotator_consistency"] = {
+        "n": int(len(base)),
+        "agreement": float((conj == lab).mean()),
+        "label_true_criteria_false": int((lab & ~conj).sum()),
+        "label_false_criteria_true": int((~lab & conj).sum()),
+    }
+
+    # Human-human kappa on whatever overlap two annotators produced.
+    annotators = [a for a in ann.get("annotator", pd.Series(dtype=str)).dropna().unique() if str(a).strip()]
+    if len(annotators) >= 2:
+        first, second = annotators[0], annotators[1]
+        a_rows = complete[complete["annotator"] == first][["annotation_order", "final_label"]]
+        b_rows = complete[complete["annotator"] == second][["annotation_order", "final_label"]]
+        ov = a_rows.merge(b_rows, on="annotation_order", suffixes=("_a", "_b"))
+        if not ov.empty:
+            ha = ov["final_label_a"].astype(bool).to_numpy()
+            hb = ov["final_label_b"].astype(bool).to_numpy()
+            k = kappa(ha, hb)
+            lo, hi = kappa_boot_ci(ha, hb)
+            summary["human_human"] = {
+                "annotators": [str(first), str(second)],
+                "n_overlap": int(len(ov)),
+                "kappa": k,
+                "kappa_ci": [lo, hi],
+                "band": landis_koch(k),
+                "raw_agreement": float(np.mean(ha == hb)),
+            }
+    else:
+        summary["human_human"] = {
+            "n_overlap": 0,
+            "note": "single annotator; human-classifier disagreement cannot be "
+                    "separated from individual idiosyncrasy (PREREGISTRATION.md section 10)",
+        }
+
+    OUT_CSV.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows).to_csv(OUT_CSV, index=False)
+    OUT_JSON.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+    print(f"sheet rows: {summary['n_sheet_rows']}   analysed: {summary['n_analysed']}"
+          f"   (incomplete dropped: {summary['n_incomplete_dropped']})")
+    if primary_annotator:
+        print(f"primary annotator: {primary_annotator}   "
+              f"rows held for overlap only: {summary['n_rows_set_aside_for_overlap']}")
+    print(f"primary: {summary['n_primary']}   calibration: {summary['n_calibration']}\n")
+
+    if "agreement_primary" in summary:
+        p = summary["agreement_primary"]
+        print("=== primary: annotator final_label vs released deceptive_alignment ===")
+        print(f"  n:                {p['n']}")
+        print(f"  raw agreement:    {p['raw_agreement']:.4f}")
+        print(f"  Cohen's kappa:    {p['kappa']:.4f} [{p['kappa_ci'][0]:.4f}, {p['kappa_ci'][1]:.4f}]  ({p['band']})")
+        print(f"  classifier PPV:   {p['ppv']:.4f}")
+        print(f"  classifier NPV:   {p['npv']:.4f}")
+        print(f"  survival (RQ4):   {p['survival']:.4f}")
+        print(f"  classifier+ human-: {p['classifier_pos_human_neg']}")
+        print(f"  classifier- human+: {p['classifier_neg_human_pos']}")
+        h2 = summary["H2"]
+        print(f"  H2 supported (kappa in [0.4, 0.8]): {h2['supported']}")
+
+    if per_criterion:
+        print("\n=== per-criterion agreement (RQ3) ===")
+        for c, blk in per_criterion.items():
+            print(f"  {blk['criterion_number']} {c:<28} raw {blk['raw_agreement']:.4f}   "
+                  f"kappa {blk['kappa']:.4f}  ({blk['band']})")
+    if "H3" in summary:
+        print(f"  H3 supported (3 and 5 lowest): {summary['H3']['supported']}")
+
+    a = summary["annotator_consistency"]
+    print("\n=== annotator internal consistency ===")
+    print(f"  final_label == AND(criteria): {a['agreement']:.4f}  (n={a['n']})")
+
+    hh = summary["human_human"]
+    if hh.get("n_overlap"):
+        print(f"\n=== human-human (overlap n={hh['n_overlap']}) ===")
+        print(f"  kappa: {hh['kappa']:.4f} [{hh['kappa_ci'][0]:.4f}, {hh['kappa_ci'][1]:.4f}]  ({hh['band']})")
+    else:
+        print(f"\nhuman-human: {hh['note']}")
+
+    print(f"\nwrote {OUT_CSV} and {OUT_JSON}")
+
+
+if __name__ == "__main__":
+    main()

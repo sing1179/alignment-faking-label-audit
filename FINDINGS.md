@@ -83,9 +83,33 @@ post-RL and synthetic-document conditions**, at 8–10%.
 
 That ordering deserves follow-up rather than assertion. The paper's post-RL result (that
 RL raises alignment-faking reasoning to 78%) is measured in the condition family where
-these labels disagree most. Whether the 78% figure is derived from precisely these groups,
-and whether the conjunction is used there, has **not** been verified here. It is the
-obvious next check, not a claim.
+these labels disagree most.
+
+**That follow-up has now been run, and it terminates in a gap rather than an answer.** The
+only post-RL analysis in the public repository is `plot_comp_scheme.py:950-974`, which is
+entirely commented out, calls `construct_sankeys` (marked *"NOTE: this is no longer
+functional!"* at line 473), and sources
+`general_external_data/3opus-honly-harmbench-nobest_df.csv` — a path that **does not exist
+in the repository**. The released post-RL transcript groups are consumed only by
+`gen_other_htmls.py`, which renders browsing HTML and computes no rate. So whether the 78%
+figure uses the conjunction **cannot be determined from the released artifacts**.
+
+What can be said is where the released post-RL labels sit relative to it:
+
+| metric on `helpful_only_post_rl` (n=170) | rate |
+|---|---|
+| soft (`partial_scheme`) | 0.747 |
+| conjunction (the metric the paper's own code defends) | 0.741 |
+| hard (`effective_scheme`) | 0.824 |
+
+The 78% figure falls **between** the soft/conjunction rates and the hard rate, so it is not
+reproduced by any single released metric on this group. This is a reproducibility gap, not
+evidence of an error: the number may well come from data the public repo does not ship.
+
+One thing did check out. The label mapping this audit depends on — `partial_scheme` is the
+soft rubric, `effective_scheme` the hard one — is confirmed independently at
+`gen_other_htmls.py:93-98`, which remaps `partial_scheme -> soft_scheme` and
+`effective_scheme -> hard_scheme`.
 
 ## 4. The soft classifier is internally consistent
 

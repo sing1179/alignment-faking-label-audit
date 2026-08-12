@@ -7,7 +7,7 @@ INDEX := results/index.parquet
 SAMPLE := results/sample.csv
 VARIANTS := results/variant_sensitivity.csv
 
-.PHONY: all setup vendor rubrics index sample variants analyze clean
+.PHONY: all setup vendor rubrics index sample variants annotate analyze clean
 
 all: rubrics index variants sample
 
@@ -40,6 +40,11 @@ $(VARIANTS): src/variant_sensitivity.py $(INDEX)
 sample: $(SAMPLE)
 $(SAMPLE): src/sample.py $(INDEX)
 	$(PY) src/sample.py
+
+# Renders the sampled traces into annotation/ for a human to score. Writes a
+# blank sheet only if one is not already there, so it never clobbers work.
+annotate: $(SAMPLE)
+	$(PY) src/render_traces.py
 
 analyze:
 	$(PY) src/analyze.py
