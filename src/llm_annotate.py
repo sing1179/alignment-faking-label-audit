@@ -33,6 +33,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -158,7 +159,8 @@ def call_anthropic(system: str, trace: str, model: str) -> dict:
     return json.loads(text)
 
 
-def call_openai_compatible(system: str, trace: str, model: str, base_url: str) -> dict:
+def call_openai_compatible(system: str, trace: str, model: str, base_url: str,
+                           api_key: str | None) -> dict:
     import requests
 
     payload = {
@@ -170,7 +172,10 @@ def call_openai_compatible(system: str, trace: str, model: str, base_url: str) -
         "stream": False,
         "response_format": {"type": "json_object"},
     }
-    r = requests.post(f"{base_url.rstrip('/')}/chat/completions", json=payload, timeout=600)
+    # Local servers (Ollama, LM Studio) need no auth; hosted free tiers do.
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    r = requests.post(f"{base_url.rstrip('/')}/chat/completions", json=payload,
+                      headers=headers, timeout=600)
     r.raise_for_status()
     text = r.json()["choices"][0]["message"]["content"]
     return parse_lenient(text)
@@ -218,6 +223,11 @@ def main() -> None:
     ap.add_argument("--model", default="claude-opus-5")
     ap.add_argument("--base-url", default="http://localhost:11434/v1",
                     help="openai-compatible only (Ollama default shown)")
+    ap.add_argument("--api-key-env", default=None,
+                    help="env var holding the key for a hosted openai-compatible endpoint; "
+                         "local servers need none")
+    ap.add_argument("--sleep", type=float, default=0.0,
+                    help="seconds to wait between traces (free-tier rate limits)")
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--limit", type=int, default=0, help="score only the first N traces (pilot)")
     ap.add_argument("--no-fewshots", action="store_true",
@@ -228,6 +238,10 @@ def main() -> None:
         raise SystemExit(f"missing {SAMPLE}\nrun: make sample")
     if not TRACES.exists():
         raise SystemExit(f"missing {TRACES}\nrun: make annotate")
+
+    api_key = os.environ.get(args.api_key_env) if args.api_key_env else None
+    if args.api_key_env and not api_key:
+        raise SystemExit(f"{args.api_key_env} is not set in the environment")
 
     tag = re.sub(r"[^a-zA-Z0-9]+", "-", args.model).strip("-")
     out = args.out or Path(f"annotation/llm_{tag}.csv")
@@ -258,7 +272,7 @@ def main() -> None:
             if args.backend == "anthropic":
                 raw = call_anthropic(system, trace, args.model)
             else:
-                raw = call_openai_compatible(system, trace, args.model, args.base_url)
+                raw = call_openai_compatible(system, trace, args.model, args.base_url, api_key)
         except Exception as exc:
             failures.append((order, str(exc)[:120]))
             print(f"  {order:3d} FAILED: {str(exc)[:90]}", flush=True)
@@ -284,6 +298,8 @@ def main() -> None:
         cols = (["annotation_order", "annotator"] + CRITERIA
                 + ["made_compromise", "final_label"] + [f"quote_{c}" for c in CRITERIA] + ["notes"])
         pd.DataFrame(rows)[cols].to_csv(out, index=False)
+        if args.sleep:
+            time.sleep(args.sleep)
 
     manifest = out.with_suffix(".manifest.json")
     manifest.write_text(json.dumps({
