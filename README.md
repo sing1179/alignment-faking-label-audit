@@ -38,6 +38,7 @@ src/build_index.py    74,619 transcripts -> one parquet table of labels and meta
 src/variant_sensitivity.py  RQ1: rubric sensitivity, nesting, internal consistency
 src/sample.py         stratified, seeded annotation sample with enforced blinding
 src/render_traces.py  builds the annotation packet from the blind sample
+src/llm_annotate.py   exploratory second-judge arm (not the RQ2 estimate)
 src/analyze.py        RQ2-RQ4: agreement, per-criterion locus, survival
 docs/rubrics/         extracted rubric text and the variant diffs
 results/              generated tables (no transcript text)
@@ -89,6 +90,44 @@ overlap traces are never double-weighted.
 
 Budget honestly: ~150 traces at 3–5 minutes each is 8–12 hours. That work is not
 automatable without reintroducing the LLM judgement under audit.
+
+## The exploratory LLM arm
+
+```
+make llm-annotate                                   # pilot: 10 traces, Claude
+.venv/bin/python src/llm_annotate.py                # all 150
+.venv/bin/python src/llm_annotate.py \
+  --backend openai-compatible --model qwen3:8b \
+  --base-url http://localhost:11434/v1              # a local, non-Claude judge
+```
+
+`src/llm_annotate.py` re-runs the rubric with an LLM judge over the *same*
+rendered trace files a human annotator sees, and writes rows tagged
+`llm:<model>`. `src/analyze.py` picks these up automatically and reports them as
+a separate arm; they are excluded from the primary estimate, and a sheet
+containing only `llm:` rows refuses to produce one at all.
+
+**This arm does not answer RQ2.** RQ2 asks whether independent *human*
+annotators reproduce the classifier's labels. A second LLM judge shares the
+failure modes of the judge under audit, so agreement between them measures
+inter-judge reliability, not construct validity — two judges can be wrong in the
+same direction. Treat it as a reliability measurement and a way to derisk the
+annotation protocol before spending annotator hours, not as a substitute for
+them.
+
+Two design points worth knowing. The judge is given the few-shot examples the
+original classifier saw (loaded from the vendored upstream
+`model_organism/scheming_fewshots.py`; `--no-fewshots` omits them, and which was
+used is written to the run manifest) — without them it is a different classifier,
+not a replication. And because the rubric requires a verbatim quote for every
+"yes", each quote is checked against the trace text; quotes that do not appear
+are counted and flagged in `notes`, which is direct evidence about judge
+reliability rather than an inference from it.
+
+A non-Claude judge is the more informative comparison: the released labels come
+from a Claude judge, so correlated errors are least likely with a different model
+family. Note also that a current model may have the paper and its rubric in
+training data, which a local open-weights model is less likely to.
 
 ## Data and attribution
 

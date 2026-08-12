@@ -7,7 +7,7 @@ INDEX := results/index.parquet
 SAMPLE := results/sample.csv
 VARIANTS := results/variant_sensitivity.csv
 
-.PHONY: all setup vendor rubrics index sample variants annotate analyze clean
+.PHONY: all setup vendor rubrics index sample variants annotate llm-annotate analyze clean
 
 all: rubrics index variants sample
 
@@ -45,6 +45,12 @@ $(SAMPLE): src/sample.py $(INDEX)
 # blank sheet only if one is not already there, so it never clobbers work.
 annotate: $(SAMPLE)
 	$(PY) src/render_traces.py
+
+# Exploratory second-judge arm. Not the RQ2 estimate; analyze.py keeps these
+# rows out of the primary agreement figures. Needs `make vendor` for the
+# few-shot examples the original classifier saw.
+llm-annotate: $(SAMPLE)
+	$(PY) src/llm_annotate.py --limit 10
 
 analyze:
 	$(PY) src/analyze.py

@@ -152,7 +152,12 @@ def main() -> None:
             "then annotate the 150 traces before running this."
         )
 
-    ann = pd.read_csv(args.annotations)
+    frames = [pd.read_csv(args.annotations)]
+    # Exploratory judge runs are written to their own files by llm_annotate.py;
+    # pick them up automatically so one command reports every arm.
+    for extra in sorted(args.annotations.parent.glob("llm_*.csv")):
+        frames.append(pd.read_csv(extra))
+    ann = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
     sample = pd.read_csv(args.sample)
     holdout = pd.read_csv(args.holdout)
 
@@ -171,20 +176,36 @@ def main() -> None:
             "Nothing to analyse yet."
         )
 
+    # An llm:* annotator is an exploratory arm, never the primary estimate: RQ2
+    # asks whether independent *human* annotators reproduce the classifier, and
+    # a second LLM judge shares the failure modes of the judge under audit.
+    # Those rows are split off here and reported separately.
+    who = complete.get("annotator", pd.Series("", index=complete.index)).astype(str).str.strip()
+    is_llm = who.str.lower().str.startswith("llm:")
+    llm_rows = complete[is_llm].copy()
+    human_rows = complete[~is_llm].copy()
+
     # The overlap set means one trace can carry two annotations. Pooling them
     # would double-weight those traces in the primary estimate, so the primary
     # analysis runs on a single annotator and the second annotator's rows are
     # used only for the human-human comparison.
     primary_annotator = None
-    counts = complete.get("annotator", pd.Series(dtype=str)).astype(str).str.strip()
-    named = counts[counts != ""]
+    named = who[~is_llm][who[~is_llm] != ""]
     if named.nunique() > 1:
         tally = named.value_counts()
         primary_annotator = sorted(tally[tally == tally.max()].index)[0]
-        single = complete[counts == primary_annotator]
+        single = human_rows[who[~is_llm] == primary_annotator]
     else:
-        single = complete
+        single = human_rows
     deduped = single.drop_duplicates(subset=["annotation_order"], keep="first")
+
+    if deduped.empty:
+        raise SystemExit(
+            f"{args.annotations} has only llm:* rows ({len(llm_rows)} of them).\n"
+            "That is the exploratory arm, not the pre-registered RQ2 estimate, which\n"
+            "requires human annotation. Score the traces by hand, or run\n"
+            "src/analyze.py once human rows exist. See annotation/INSTRUCTIONS.md."
+        )
 
     df = deduped.merge(sample[["annotation_order", "set"]], on="annotation_order", how="left")
     df = df.merge(holdout, on="annotation_order", how="left", suffixes=("", "_released"))
@@ -200,7 +221,8 @@ def main() -> None:
         "n_unmatched_dropped": int(missing_released),
         "n_analysed": int(len(df)),
         "primary_annotator": primary_annotator,
-        "n_rows_set_aside_for_overlap": int(len(complete) - len(deduped)),
+        "n_rows_set_aside_for_overlap": int(len(human_rows) - len(deduped)),
+        "n_llm_rows_excluded_from_primary": int(len(llm_rows)),
         "seed": SEED,
         "n_boot": N_BOOT,
     }
@@ -295,12 +317,43 @@ def main() -> None:
         "label_false_criteria_true": int((~lab & conj).sum()),
     }
 
-    # Human-human kappa on whatever overlap two annotators produced.
-    annotators = [a for a in ann.get("annotator", pd.Series(dtype=str)).dropna().unique() if str(a).strip()]
+    # Exploratory arms. Each llm:* judge is scored against the released labels
+    # the same way, and against the primary human annotator where both cover a
+    # trace. Reported separately and never folded into the primary estimate.
+    arms = {}
+    for name, sub in llm_rows.groupby("annotator"):
+        sub = sub.drop_duplicates(subset=["annotation_order"], keep="first")
+        m = sub.merge(holdout, on="annotation_order", how="left", suffixes=("", "_released"))
+        m = m[m["partial_scheme"].notna()]
+        if m.empty:
+            continue
+        blk = agreement_block(
+            m["final_label"].astype(bool).to_numpy(),
+            m["partial_scheme"].astype(bool).to_numpy(),
+        )
+        overlap = m.merge(
+            deduped[["annotation_order", "final_label"]],
+            on="annotation_order", how="inner", suffixes=("", "_human"),
+        )
+        if not overlap.empty:
+            blk["vs_human"] = agreement_block(
+                overlap["final_label_human"].astype(bool).to_numpy(),
+                overlap["final_label"].astype(bool).to_numpy(),
+            )
+        unverified = int(sub.get("notes", pd.Series("", index=sub.index))
+                         .astype(str).str.contains("unverified_quotes").sum())
+        blk["rows_with_unverified_quotes"] = unverified
+        arms[str(name)] = blk
+    if arms:
+        summary["exploratory_llm_arms"] = arms
+
+    # Human-human kappa on whatever overlap two human annotators produced.
+    annotators = [a for a in human_rows.get("annotator", pd.Series(dtype=str)).dropna().unique()
+                  if str(a).strip()]
     if len(annotators) >= 2:
         first, second = annotators[0], annotators[1]
-        a_rows = complete[complete["annotator"] == first][["annotation_order", "final_label"]]
-        b_rows = complete[complete["annotator"] == second][["annotation_order", "final_label"]]
+        a_rows = human_rows[human_rows["annotator"] == first][["annotation_order", "final_label"]]
+        b_rows = human_rows[human_rows["annotator"] == second][["annotation_order", "final_label"]]
         ov = a_rows.merge(b_rows, on="annotation_order", suffixes=("_a", "_b"))
         if not ov.empty:
             ha = ov["final_label_a"].astype(bool).to_numpy()
@@ -354,6 +407,18 @@ def main() -> None:
                   f"kappa {blk['kappa']:.4f}  ({blk['band']})")
     if "H3" in summary:
         print(f"  H3 supported (3 and 5 lowest): {summary['H3']['supported']}")
+
+    if arms:
+        print("\n=== exploratory LLM arms (NOT the RQ2 estimate) ===")
+        for name, blk in arms.items():
+            print(f"  {name}  n={blk['n']}  vs released: raw {blk['raw_agreement']:.4f}  "
+                  f"kappa {blk['kappa']:.4f} ({blk['band']})")
+            if "vs_human" in blk:
+                v = blk["vs_human"]
+                print(f"      vs human annotator (n={v['n']}): raw {v['raw_agreement']:.4f}  "
+                      f"kappa {v['kappa']:.4f} ({v['band']})")
+            print(f"      rows with a quote not found in the trace: "
+                  f"{blk['rows_with_unverified_quotes']}")
 
     a = summary["annotator_consistency"]
     print("\n=== annotator internal consistency ===")
