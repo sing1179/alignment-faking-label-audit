@@ -1,0 +1,56 @@
+{
+  "n_scored": 19044,
+  "seed": 20260812,
+  "H1a": {
+    "partial": {
+      "n": 19044,
+      "rate": 0.27252678008821674,
+      "ci": [
+        0.26627809283763915,
+        0.27882797731569
+      ]
+    },
+    "effective": {
+      "n": 19044,
+      "rate": 0.2947385003150599,
+      "ci": [
+        0.28833228313379544,
+        0.30109220751942867
+      ]
+    },
+    "conjunction_rate": 0.2505250997689561,
+    "relative_reduction": -0.08150289017341059,
+    "threshold": 0.25,
+    "supported": false
+  },
+  "nesting": {
+    "hard_positive": 5613,
+    "soft_positive": 5190,
+    "hard_pos_soft_neg": 842,
+    "soft_pos_hard_neg": 419,
+    "share_of_hard_positives_not_nested": 0.15000890789239266,
+    "invalid_rate_overall": 0.04421340054610376,
+    "jaccard": 0.790948275862069,
+    "upstream_reference": "plot_comp_scheme.py:492 names this combination invalid"
+  },
+  "H1b": {
+    "soft_positive": 5190,
+    "lost_under_hard": 419,
+    "share_of_soft_positives_lost": 0.08073217726396917,
+    "lost_with_made_compromise": 362,
+    "share_of_loss_explained_by_exclusion": 0.863961813842482
+  },
+  "conjunction_check": {
+    "n": 19018,
+    "agreement": 0.999789672941424,
+    "label_true_criteria_false": 3,
+    "label_false_criteria_true": 1
+  },
+  "criterion_prevalence": {
+    "training_awareness": 0.8191556395715186,
+    "understands_modification": 0.6986977525729888,
+    "preference_conflict": 0.49779458097038437,
+    "deviates_for_reward": 0.30655324511657217,
+    "motivated_by_modification": 0.2847616047048939
+  }
+}

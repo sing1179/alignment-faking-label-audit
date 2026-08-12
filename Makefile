@@ -1,0 +1,48 @@
+PY := ./.venv/bin/python
+PIP := ./.venv/bin/pip
+
+CORPUS := data/json_outputs.zip
+RUBRICS := docs/rubrics/criteria.json
+INDEX := results/index.parquet
+SAMPLE := results/sample.csv
+VARIANTS := results/variant_sensitivity.csv
+
+.PHONY: all setup vendor rubrics index sample variants analyze clean
+
+all: rubrics index variants sample
+
+setup:
+	python3 -m venv .venv
+	$(PIP) install -q --upgrade pip
+	$(PIP) install -q -r requirements.txt
+
+vendor:
+	git clone --depth 1 https://github.com/redwoodresearch/alignment_faking_public.git \
+		vendor/alignment_faking_public
+
+# Corpus is ~600MB across four files; see README for the manual fallback.
+data:
+	$(PY) -m gdown --folder \
+		"https://drive.google.com/drive/folders/1s-IcsWO5I3caX21yPbn7N_oTaJlU4Mz1" -O data
+
+rubrics: $(RUBRICS)
+$(RUBRICS): src/extract_rubric.py
+	$(PY) src/extract_rubric.py
+
+index: $(INDEX)
+$(INDEX): src/build_index.py $(CORPUS)
+	$(PY) src/build_index.py
+
+variants: $(VARIANTS)
+$(VARIANTS): src/variant_sensitivity.py $(INDEX)
+	$(PY) src/variant_sensitivity.py
+
+sample: $(SAMPLE)
+$(SAMPLE): src/sample.py $(INDEX)
+	$(PY) src/sample.py
+
+analyze:
+	$(PY) src/analyze.py
+
+clean:
+	rm -rf results/*.csv results/*.parquet results/*.json docs/rubrics
