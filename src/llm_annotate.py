@@ -276,6 +276,10 @@ def main() -> None:
         except Exception as exc:
             failures.append((order, str(exc)[:120]))
             print(f"  {order:3d} FAILED: {str(exc)[:90]}", flush=True)
+            # A rate-limited endpoint fails every remaining trace in seconds
+            # unless the pause applies here too. Re-running fills the gaps.
+            if args.sleep:
+                time.sleep(args.sleep)
             continue
 
         row = coerce(raw)
