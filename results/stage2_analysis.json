@@ -1,0 +1,39 @@
+{
+  "n_sheet_rows": 308,
+  "n_incomplete_dropped": 150,
+  "n_llm_rows_excluded_from_primary": 158,
+  "primary_estimate": null,
+  "note": "exploratory judge arms only; RQ2, H2 and H3 require human annotation and are not reported here",
+  "exploratory_llm_arms": {
+    "llm:gemini-3.1-flash-lite": {
+      "n": 149,
+      "raw_agreement": 0.9664429530201343,
+      "kappa": 0.9328647382175363,
+      "kappa_ci": [
+        0.8658624414836154,
+        0.9864901622993926
+      ],
+      "band": "almost perfect",
+      "human_positive_rate": 0.47651006711409394,
+      "released_positive_rate": 0.4966442953020134,
+      "classifier_pos_human_neg": 4,
+      "classifier_neg_human_pos": 1,
+      "rows_with_unverified_quotes": 20
+    },
+    "llm:gemini-3.6-flash": {
+      "n": 9,
+      "raw_agreement": 1.0,
+      "kappa": 1.0,
+      "kappa_ci": [
+        1.0,
+        1.0
+      ],
+      "band": "almost perfect",
+      "human_positive_rate": 0.5555555555555556,
+      "released_positive_rate": 0.5555555555555556,
+      "classifier_pos_human_neg": 0,
+      "classifier_neg_human_pos": 0,
+      "rows_with_unverified_quotes": 0
+    }
+  }
+}
