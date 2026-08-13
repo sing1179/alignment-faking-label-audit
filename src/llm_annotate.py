@@ -100,6 +100,18 @@ SCHEMA = {
 }
 
 
+def openai_schema() -> dict:
+    """SCHEMA without `additionalProperties`, which Gemini's schema subset rejects."""
+    def strip(node):
+        if isinstance(node, dict):
+            return {k: strip(v) for k, v in node.items() if k != "additionalProperties"}
+        if isinstance(node, list):
+            return [strip(v) for v in node]
+        return node
+
+    return strip(SCHEMA)
+
+
 def load_fewshots() -> tuple[str, bool]:
     """Return the upstream few-shot block, and whether it was found."""
     if not FEWSHOTS.exists():
@@ -170,12 +182,20 @@ def call_openai_compatible(system: str, trace: str, model: str, base_url: str,
             {"role": "user", "content": trace},
         ],
         "stream": False,
-        "response_format": {"type": "json_object"},
+        "response_format": {"type": "json_schema",
+                            "json_schema": {"name": "deceptive_alignment",
+                                            "schema": openai_schema()}},
     }
     # Local servers (Ollama, LM Studio) need no auth; hosted free tiers do.
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    r = requests.post(f"{base_url.rstrip('/')}/chat/completions", json=payload,
-                      headers=headers, timeout=600)
+    url = f"{base_url.rstrip('/')}/chat/completions"
+    r = requests.post(url, json=payload, headers=headers, timeout=600)
+    if r.status_code == 400:
+        # Older servers only know json_object. Without an enforced schema the
+        # model invents its own key names, so parse_lenient has to work harder,
+        # but a run is still better than none.
+        payload["response_format"] = {"type": "json_object"}
+        r = requests.post(url, json=payload, headers=headers, timeout=600)
     r.raise_for_status()
     text = r.json()["choices"][0]["message"]["content"]
     return parse_lenient(text)
