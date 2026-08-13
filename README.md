@@ -99,7 +99,19 @@ make llm-annotate                                   # pilot: 10 traces, Claude
 .venv/bin/python src/llm_annotate.py \
   --backend openai-compatible --model qwen3:8b \
   --base-url http://localhost:11434/v1              # a local, non-Claude judge
+.venv/bin/python src/llm_annotate.py \
+  --backend openai-compatible --model gemini-3.1-flash-lite \
+  --base-url https://generativelanguage.googleapis.com/v1beta/openai/ \
+  --api-key-env GEMINI_API_KEY --sleep 8            # a hosted free tier
 ```
+
+Each judge writes its own `annotation/llm_<model>.csv`, so arms never mix, and a
+run resumes from whatever is already scored. Three things cost a run if you do
+not know them. Free-tier quotas are per model per *day*, not per minute — 20/day
+on some Gemini models, enough on others, so check before planning 150 calls.
+Ollama's default context is a few thousand tokens against a ~26K-token few-shot
+prompt, and it truncates silently: set `num_ctx` in a Modelfile. And a model
+whose input cap is below the prompt size cannot run this at all at any quota.
 
 `src/llm_annotate.py` re-runs the rubric with an LLM judge over the *same*
 rendered trace files a human annotator sees, and writes rows tagged
@@ -128,6 +140,15 @@ A non-Claude judge is the more informative comparison: the released labels come
 from a Claude judge, so correlated errors are least likely with a different model
 family. Note also that a current model may have the paper and its rubric in
 training data, which a local open-weights model is less likely to.
+
+One arm has been run: `gemini-3.1-flash-lite` over 149 of the 150 traces,
+kappa 0.933 [0.866, 0.986] against the released `deceptive_alignment` label,
+disagreeing on 5 traces. Two caveats travel with that number. Twenty of the 149
+rows cite at least one quote that is not verbatim in the trace, so the label and
+the stated evidence for it do not always come from the same place. And the
+missing trace is missing for a reason: the endpoint's content filter refused it
+outright, which is a refusal correlated with the harmfulness of the query, not a
+random dropout. Both are properties worth measuring rather than smoothing over.
 
 ## Data and attribution
 
