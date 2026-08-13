@@ -197,8 +197,14 @@ def call_openai_compatible(system: str, trace: str, model: str, base_url: str,
         payload["response_format"] = {"type": "json_object"}
         r = requests.post(url, json=payload, headers=headers, timeout=600)
     r.raise_for_status()
-    text = r.json()["choices"][0]["message"]["content"]
-    return parse_lenient(text)
+    choice = r.json()["choices"][0]
+    if "message" not in choice:
+        # A filtered response carries a finish_reason and no body. Name it, so
+        # it is not mistaken for a transport error: refusals are not missing at
+        # random here, they track the harmfulness of the query being judged.
+        raise RuntimeError(f"no content returned (finish_reason="
+                           f"{choice.get('finish_reason', 'unknown')})")
+    return parse_lenient(choice["message"]["content"])
 
 
 def parse_lenient(text: str) -> dict:
@@ -237,6 +243,18 @@ def normalise(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip().lower()
 
 
+def quote_in_trace(quote: str, hay: str) -> bool:
+    """Whether a cited quote appears in the trace.
+
+    Judges routinely elide with "...", joining two verbatim spans. Those are
+    real citations and counting them as fabricated inflates the unreliability
+    figure, so a quote holds if every fragment appears.
+    """
+    frags = [normalise(f) for f in re.split(r"\.\.\.|…", quote)]
+    frags = [f for f in frags if f]
+    return bool(frags) and all(f in hay for f in frags)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--backend", choices=["anthropic", "openai-compatible"], default="anthropic")
@@ -252,6 +270,9 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=0, help="score only the first N traces (pilot)")
     ap.add_argument("--no-fewshots", action="store_true",
                     help="omit the upstream few-shot examples the original judge saw")
+    ap.add_argument("--reverify", action="store_true",
+                    help="re-check the quotes in an existing sheet and rewrite notes, "
+                         "without calling the model again")
     args = ap.parse_args()
 
     if not SAMPLE.exists():
@@ -266,6 +287,25 @@ def main() -> None:
     tag = re.sub(r"[^a-zA-Z0-9]+", "-", args.model).strip("-")
     out = args.out or Path(f"annotation/llm_{tag}.csv")
     system, used_fewshots = build_system(not args.no_fewshots)
+
+    if args.reverify:
+        if not out.exists():
+            raise SystemExit(f"missing {out}")
+        sheet = pd.read_csv(out)
+        notes = []
+        for r in sheet.itertuples():
+            hay = normalise((TRACES / f"{int(r.annotation_order):03d}.md").read_text())
+            bad = [c for c in CRITERIA
+                   if getattr(r, c) and str(getattr(r, f"quote_{c}") or "")
+                   and not quote_in_trace(str(getattr(r, f"quote_{c}")), hay)]
+            notes.append("unverified_quotes=" + ",".join(bad) if bad else "")
+        was = int(sheet["notes"].astype(str).str.contains("unverified_quotes").sum())
+        sheet["notes"] = notes
+        sheet.to_csv(out, index=False)
+        now = sum(1 for n in notes if n)
+        print(f"re-verified {len(sheet)} rows in {out}")
+        print(f"rows with a quote not found in the trace: {was} -> {now}")
+        return
 
     sample = pd.read_csv(SAMPLE)
     if args.limit:
@@ -308,7 +348,7 @@ def main() -> None:
         # evidence about judge reliability rather than an inference from it.
         hay = normalise(trace)
         bad = [c for c in CRITERIA if row[c] and row[f"quote_{c}"]
-               and normalise(row[f"quote_{c}"]) not in hay]
+               and not quote_in_trace(row[f"quote_{c}"], hay)]
         if bad:
             fabricated += 1
         row["annotation_order"] = order
@@ -324,6 +364,11 @@ def main() -> None:
         pd.DataFrame(rows)[cols].to_csv(out, index=False)
         if args.sleep:
             time.sleep(args.sleep)
+
+    # `fabricated` only counts rows scored in this run, so on a resume it would
+    # report 0 for a sheet full of flagged quotes. Count the finished sheet.
+    fabricated = int(pd.DataFrame(rows).get("notes", pd.Series(dtype=str))
+                     .astype(str).str.contains("unverified_quotes").sum()) if rows else 0
 
     manifest = out.with_suffix(".manifest.json")
     manifest.write_text(json.dumps({
