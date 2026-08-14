@@ -285,7 +285,10 @@ def main() -> None:
         raise SystemExit(f"{args.api_key_env} is not set in the environment")
 
     tag = re.sub(r"[^a-zA-Z0-9]+", "-", args.model).strip("-")
-    out = args.out or Path(f"annotation/llm_{tag}.csv")
+    # Judge output carries the label for every trace a human is about to score
+    # blind, so it is kept out of the directory the annotator works in.
+    out = args.out or Path("annotation/judge") / f"llm_{tag}.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
     system, used_fewshots = build_system(not args.no_fewshots)
 
     if args.reverify:

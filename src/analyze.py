@@ -170,6 +170,49 @@ def score_llm_arms(llm_rows: pd.DataFrame, holdout: pd.DataFrame,
     return arms
 
 
+def judge_pairs(llm_rows: pd.DataFrame) -> dict:
+    """Agreement between judges.
+
+    A judge's agreement with the released labels confounds two things: that the
+    rubric is reproducible, and that this judge happens to share the original
+    judge's reading. Two judges scoring the same traces separate them, and give
+    the inter-judge bound that the human-human overlap gives for annotators.
+    """
+    out = {}
+    names = sorted(llm_rows["annotator"].astype(str).unique())
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            ra = llm_rows[llm_rows["annotator"].astype(str) == a][
+                ["annotation_order", "final_label"]].drop_duplicates("annotation_order")
+            rb = llm_rows[llm_rows["annotator"].astype(str) == b][
+                ["annotation_order", "final_label"]].drop_duplicates("annotation_order")
+            ov = ra.merge(rb, on="annotation_order", suffixes=("_a", "_b"))
+            if len(ov) < 2:
+                continue
+            va = ov["final_label_a"].astype(bool).to_numpy()
+            vb = ov["final_label_b"].astype(bool).to_numpy()
+            k = kappa(va, vb)
+            lo, hi = kappa_boot_ci(va, vb)
+            out[f"{a} vs {b}"] = {
+                "n_overlap": int(len(ov)),
+                "kappa": k,
+                "kappa_ci": [lo, hi],
+                "band": landis_koch(k),
+                "raw_agreement": float(np.mean(va == vb)),
+            }
+    return out
+
+
+def print_pairs(pairs: dict) -> None:
+    if not pairs:
+        return
+    print("\n=== judge vs judge ===")
+    for name, blk in pairs.items():
+        print(f"  {name}")
+        print(f"      n={blk['n_overlap']}  raw {blk['raw_agreement']:.4f}  "
+              f"kappa {blk['kappa']:.4f} ({blk['band']})")
+
+
 def print_arms(arms: dict) -> None:
     print("\n=== exploratory LLM arms (NOT the RQ2 estimate) ===")
     for name, blk in arms.items():
@@ -206,7 +249,7 @@ def main() -> None:
     frames = [pd.read_csv(args.annotations)]
     # Exploratory judge runs are written to their own files by llm_annotate.py;
     # pick them up automatically so one command reports every arm.
-    for extra in sorted(args.annotations.parent.glob("llm_*.csv")):
+    for extra in sorted(args.annotations.parent.rglob("llm_*.csv")):
         frames.append(pd.read_csv(extra))
     ann = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
     sample = pd.read_csv(args.sample)
@@ -268,6 +311,9 @@ def main() -> None:
                     "annotation and are not reported here",
             "exploratory_llm_arms": arms,
         }
+        pairs = judge_pairs(llm_rows)
+        if pairs:
+            summary["judge_vs_judge"] = pairs
         OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
         OUT_JSON.write_text(json.dumps(summary, indent=2), encoding="utf-8")
         print(f"sheet rows: {total_rows}   llm rows: {len(llm_rows)}   human rows: 0\n")
@@ -275,6 +321,7 @@ def main() -> None:
         print("reproduce the classifier. A second LLM judge shares the failure modes")
         print("of the judge under audit, so H2/H3 are withheld until humans score.")
         print_arms(arms)
+        print_pairs(pairs)
         print(f"\nwrote {OUT_JSON}")
         return
 
@@ -392,6 +439,9 @@ def main() -> None:
     # the same way, and against the primary human annotator where both cover a
     # trace. Reported separately and never folded into the primary estimate.
     arms = score_llm_arms(llm_rows, holdout, deduped)
+    pairs = judge_pairs(llm_rows)
+    if pairs:
+        summary["judge_vs_judge"] = pairs
     if arms:
         summary["exploratory_llm_arms"] = arms
 
@@ -458,6 +508,7 @@ def main() -> None:
 
     if arms:
         print_arms(arms)
+    print_pairs(pairs)
 
     a = summary["annotator_consistency"]
     print("\n=== annotator internal consistency ===")

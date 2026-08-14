@@ -68,7 +68,20 @@ continue. They are excluded from the primary estimate and reported separately.
 Fill in annotation/annotations.csv. Use yes/no (or 1/0, true/false). Leave a row
 blank until it is done; partial rows are dropped by the analysis with a warning.
 
-Do not open results/sample_labels_holdout.csv until annotation is complete.
+Two files would break the blinding if you read them. Do not open either until
+annotation is complete:
+
+  results/sample_labels_holdout.csv   the released labels for these traces
+  annotation/judge/                   an LLM judge's label and quotes for every
+                                      trace here, from the exploratory arm
+
+Either one tells you the answer before you have formed your own, and an
+annotation made after seeing it is not independent, so the agreement it
+produces measures nothing.
+
+`make score` walks the traces one at a time and fills the sheet for you, which
+avoids writing a row against the wrong trace. Scoring the CSV by hand is the
+same protocol and equally valid.
 """
 
 
