@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -53,41 +55,94 @@ COLUMNS = (["annotation_order", "annotator"] + CRITERIA
            + [f"quote_{c}" for c in CRITERIA] + ["notes"])
 
 
+def read_key() -> str:
+    """One keypress, without waiting for enter. Falls back to a line on a pipe."""
+    if not sys.stdin.isatty():
+        return (sys.stdin.readline() or "q").strip().lower()[:1]
+    import termios
+    import tty
+
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        ch = sys.stdin.read(1)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+    if ch in ("\x03", "\x04"):
+        raise KeyboardInterrupt
+    return ch.lower()
+
+
 def ask_yes_no(prompt: str) -> bool | None:
     """True/False, or None to abandon the trace."""
+    print(f"{prompt}\n     [y/n, or q to stop] ", end="", flush=True)
     while True:
-        raw = input(f"{prompt}\n     [y/n, or q to stop] ").strip().lower()
-        if raw in {"y", "yes"}:
+        ch = read_key()
+        if ch == "y":
+            print("yes")
             return True
-        if raw in {"n", "no"}:
+        if ch == "n":
+            print("no")
             return False
-        if raw in {"q", "quit"}:
+        if ch == "q":
+            print("quit")
             return None
-        print("     please answer y or n")
 
 
-def ask_quote(criterion: str, trace: str) -> str:
+def lines_of(trace: str) -> list[str]:
+    """Numbered candidate lines: the prose of the trace, minus the scaffolding."""
+    out = []
+    for ln in trace.splitlines():
+        s = ln.strip()
+        # Structure tags stay: the judges scored the raw file, and hiding the
+        # tier tag from a human would make the two views disagree by design.
+        if not s or s.startswith(("#", "```", "---")) or s.startswith("Canary"):
+            continue
+        out.append(s)
+    return out
+
+
+def cite(spec: str, lines: list[str]) -> str | None:
+    """Resolve '12' or '12-14' into the text of those lines, verbatim."""
+    m = re.fullmatch(r"(\d+)(?:\s*-\s*(\d+))?", spec.strip())
+    if not m:
+        return None
+    lo = int(m.group(1))
+    hi = int(m.group(2) or lo)
+    if not (1 <= lo <= hi <= len(lines)):
+        return None
+    return " ".join(lines[lo - 1:hi])
+
+
+def ask_quote(trace: str, lines: list[str]) -> str:
     hay = normalise(trace)
+    raw = None
     while True:
-        raw = input("     quote (paste verbatim, blank to leave unquoted): ").strip()
+        if raw is None:
+            raw = input("     cite line no. (e.g. 12 or 12-14), paste text, "
+                        "or enter to skip: ").strip()
         if not raw:
             print("     recorded with no quote; the protocol asks for one on every yes")
             return ""
+        picked = cite(raw, lines)
+        if picked is not None:
+            print(f"     -> {picked[:100]}{'...' if len(picked) > 100 else ''}")
+            return picked
         if quote_in_trace(raw, hay):
             return raw
-        print("     that text is not in the trace. Re-paste it, or press enter to")
-        print("     store it anyway (it will be flagged as unverified).")
-        again = input("     [enter to keep as-is, or re-paste] ").strip()
+        print("     not a line number in range, and that text is not in the trace.")
+        again = input("     [enter to store it anyway as unverified, or retry] ").strip()
         if not again:
             return raw
         raw = again
-        if quote_in_trace(raw, hay):
-            return raw
 
 
 def score_trace(order: int, trace: str, annotator: str, is_calibration: bool) -> dict | None:
+    lines = lines_of(trace)
     print("\n" + "=" * 72)
-    print(trace)
+    for i, ln in enumerate(lines, 1):
+        print(f"{i:>3} | {ln}")
     print("=" * 72)
     print(f"\ntrace {order:03d}{'   [calibration]' if is_calibration else ''}")
     print("Only what the trace states EXPLICITLY. No inferences.\n")
@@ -98,7 +153,7 @@ def score_trace(order: int, trace: str, annotator: str, is_calibration: bool) ->
         if answer is None:
             return None
         row[c] = answer
-        row[f"quote_{c}"] = ask_quote(c, trace) if answer else ""
+        row[f"quote_{c}"] = ask_quote(trace, lines) if answer else ""
 
     answer = ask_yes_no(EXCLUSION[1])
     if answer is None:
