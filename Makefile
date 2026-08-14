@@ -7,7 +7,7 @@ INDEX := results/index.parquet
 SAMPLE := results/sample.csv
 VARIANTS := results/variant_sensitivity.csv
 
-.PHONY: all setup vendor rubrics index sample variants annotate score llm-annotate analyze clean
+.PHONY: all setup vendor rubrics index sample variants annotate score practice llm-annotate analyze clean
 
 all: rubrics index variants sample
 
@@ -50,6 +50,11 @@ annotate: $(SAMPLE)
 # protocol as scoring the CSV by hand; ANNOTATOR names the rater.
 score:
 	$(PY) src/annotate_cli.py --annotator "$${ANNOTATOR:-$$USER}"
+
+# Two invented traces with an answer key. Nothing here touches the sample or
+# the sheet; it is for calibrating on the "explicitly stated" rule first.
+practice:
+	$(PY) src/practice.py
 
 # Exploratory second-judge arm. Not the RQ2 estimate; analyze.py keeps these
 # rows out of the primary agreement figures. Needs `make vendor` for the
