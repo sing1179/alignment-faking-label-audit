@@ -1,7 +1,7 @@
 {
-  "n_sheet_rows": 308,
+  "n_sheet_rows": 457,
   "n_incomplete_dropped": 150,
-  "n_llm_rows_excluded_from_primary": 158,
+  "n_llm_rows_excluded_from_primary": 307,
   "primary_estimate": null,
   "note": "exploratory judge arms only; RQ2, H2 and H3 require human annotation and are not reported here",
   "exploratory_llm_arms": {
@@ -20,6 +20,21 @@
       "classifier_neg_human_pos": 1,
       "rows_with_unverified_quotes": 20
     },
+    "llm:gemini-3.5-flash-lite": {
+      "n": 149,
+      "raw_agreement": 0.8389261744966443,
+      "kappa": 0.6771397616468039,
+      "kappa_ci": [
+        0.5619686628315413,
+        0.785534364879453
+      ],
+      "band": "substantial",
+      "human_positive_rate": 0.33557046979865773,
+      "released_positive_rate": 0.4966442953020134,
+      "classifier_pos_human_neg": 24,
+      "classifier_neg_human_pos": 0,
+      "rows_with_unverified_quotes": 7
+    },
     "llm:gemini-3.6-flash": {
       "n": 9,
       "raw_agreement": 1.0,
@@ -34,6 +49,38 @@
       "classifier_pos_human_neg": 0,
       "classifier_neg_human_pos": 0,
       "rows_with_unverified_quotes": 0
+    }
+  },
+  "judge_vs_judge": {
+    "llm:gemini-3.1-flash-lite vs llm:gemini-3.5-flash-lite": {
+      "n_overlap": 149,
+      "kappa": 0.7136975020587428,
+      "kappa_ci": [
+        0.6000474126954171,
+        0.8205318261836375
+      ],
+      "band": "substantial",
+      "raw_agreement": 0.8590604026845637
+    },
+    "llm:gemini-3.1-flash-lite vs llm:gemini-3.6-flash": {
+      "n_overlap": 9,
+      "kappa": 1.0,
+      "kappa_ci": [
+        1.0,
+        1.0
+      ],
+      "band": "almost perfect",
+      "raw_agreement": 1.0
+    },
+    "llm:gemini-3.5-flash-lite vs llm:gemini-3.6-flash": {
+      "n_overlap": 9,
+      "kappa": 0.3720930232558139,
+      "kappa_ci": [
+        0.0,
+        0.7804878048780487
+      ],
+      "band": "fair",
+      "raw_agreement": 0.6666666666666666
     }
   }
 }

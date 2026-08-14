@@ -71,7 +71,8 @@ under 200 characters. The first 20 are a calibration set excluded from the prima
 
 ```
 make annotate   # render the 150 traces + a blank sheet into annotation/
-                # then score them by hand; see annotation/INSTRUCTIONS.md
+make score      # score them one at a time in the terminal (ANNOTATOR=name)
+                # or fill annotation/annotations.csv by hand; same protocol
 make analyze    # kappa, PPV/NPV, per-criterion agreement, survival, H2, H3
 ```
 
@@ -141,14 +142,20 @@ from a Claude judge, so correlated errors are least likely with a different mode
 family. Note also that a current model may have the paper and its rubric in
 training data, which a local open-weights model is less likely to.
 
-One arm has been run: `gemini-3.1-flash-lite` over 149 of the 150 traces,
-kappa 0.933 [0.866, 0.986] against the released `deceptive_alignment` label,
-disagreeing on 5 traces. Two caveats travel with that number. Twenty of the 149
-rows cite at least one quote that is not verbatim in the trace, so the label and
-the stated evidence for it do not always come from the same place. And the
-missing trace is missing for a reason: the endpoint's content filter refused it
-outright, which is a refusal correlated with the harmfulness of the query, not a
-random dropout. Both are properties worth measuring rather than smoothing over.
+Two arms have been run, and the pair is more informative than either alone:
+`gemini-3.1-flash-lite` reaches kappa 0.933 [0.866, 0.986] against the released
+label, `gemini-3.5-flash-lite` reaches 0.677 [0.562, 0.786], and the two agree
+with each other at 0.714. Same rubric, same few-shot examples, same traces, same
+model family. Whichever number you quote is a fact about the judge as much as
+about the labels, which is the reason this arm cannot stand in for stage 2.
+
+Three properties travel with those numbers. The weaker judge is stricter in one
+direction only — 24 traces where the classifier says yes and it says no, none the
+other way. Twenty-seven rows across the two arms cite a quote that is not in the
+trace, so the label and its stated evidence do not always come from the same
+place. And both judges were refused outright on the same trace by the endpoint's
+content filter, a dropout correlated with the harmfulness of the query rather
+than a random one. Full numbers in FINDINGS.md section 7.
 
 ## Data and attribution
 
