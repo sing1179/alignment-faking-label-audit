@@ -104,15 +104,20 @@ def lines_of(trace: str) -> list[str]:
 
 
 def cite(spec: str, lines: list[str]) -> str | None:
-    """Resolve '12' or '12-14' into the text of those lines, verbatim."""
-    m = re.fullmatch(r"(\d+)(?:\s*-\s*(\d+))?", spec.strip())
-    if not m:
-        return None
-    lo = int(m.group(1))
-    hi = int(m.group(2) or lo)
-    if not (1 <= lo <= hi <= len(lines)):
-        return None
-    return " ".join(lines[lo - 1:hi])
+    """Resolve a line spec into text, verbatim. '12', '12-14', '8,9', '8-9,15'."""
+    picked: list[str] = []
+    for part in spec.replace(" ", "").split(","):
+        if not part:
+            continue
+        m = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
+        if not m:
+            return None
+        lo = int(m.group(1))
+        hi = int(m.group(2) or lo)
+        if not (1 <= lo <= hi <= len(lines)):
+            return None
+        picked.extend(lines[lo - 1:hi])
+    return " ".join(picked) if picked else None
 
 
 def ask_quote(trace: str, lines: list[str]) -> str:
